@@ -61,5 +61,7 @@ async def analyze_tilt(request: AnalyzeRequest):
 
     except Exception as e:
         # Log error (would use proper logging in production)
+        import traceback
         print(f"Error analyzing tilt: {str(e)}")
+        print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")

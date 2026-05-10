@@ -8,6 +8,7 @@ from riotwatcher import LolWatcher
 from tenacity import retry, stop_after_attempt, wait_exponential
 import redis
 import json
+import httpx
 
 # Initialize Riot API client
 riot_api_key = os.getenv("RIOT_API_KEY")
@@ -16,6 +17,9 @@ lol_watcher = LolWatcher(riot_api_key)
 # Redis client for caching
 redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
 redis_client = redis.from_url(redis_url, decode_responses=True)
+
+# HTTP client for Account API (not yet in riotwatcher)
+http_client = httpx.Client(headers={"X-Riot-Token": riot_api_key})
 
 
 class RiotService:
@@ -27,7 +31,10 @@ class RiotService:
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     def get_summoner_by_name(self, summoner_name: str):
-        """Get summoner data by name with caching"""
+        """
+        Get summoner data by Riot ID (gameName#tagLine)
+        If no tagLine provided, defaults to region-based tag
+        """
         cache_key = f"summoner:{self.region}:{summoner_name.lower()}"
 
         # Check cache first
@@ -35,13 +42,52 @@ class RiotService:
         if cached:
             return json.loads(cached)
 
-        # Fetch from API
-        summoner = self.watcher.summoner.by_name(self.region, summoner_name)
+        # Parse Riot ID (gameName#tagLine)
+        if "#" in summoner_name:
+            game_name, tag_line = summoner_name.split("#", 1)
+        else:
+            # Default tagLine based on region (common convention)
+            game_name = summoner_name
+            tag_line = self._get_default_tagline()
+
+        # Step 1: Get account info (PUUID) from Account-V1 API
+        routing_region = self._convert_region_to_routing(self.region)
+        account_url = f"https://{routing_region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/{game_name}/{tag_line}"
+
+        response = http_client.get(account_url)
+        response.raise_for_status()
+        account_data = response.json()
+        puuid = account_data["puuid"]
+
+        # Step 2: Get summoner info using PUUID
+        summoner = self.watcher.summoner.by_puuid(self.region, puuid)
+
+        # Add Riot ID info for reference
+        summoner["gameName"] = account_data["gameName"]
+        summoner["tagLine"] = account_data["tagLine"]
 
         # Cache for 1 hour
         redis_client.setex(cache_key, 3600, json.dumps(summoner))
 
         return summoner
+
+    def _get_default_tagline(self) -> str:
+        """Get default tagline based on region"""
+        # Common default taglines by region
+        tagline_map = {
+            "na1": "NA1",
+            "euw1": "EUW",
+            "eun1": "EUNE",
+            "kr": "KR",
+            "br1": "BR1",
+            "jp1": "JP1",
+            "la1": "LAN",
+            "la2": "LAS",
+            "oc1": "OCE",
+            "tr1": "TR",
+            "ru": "RU",
+        }
+        return tagline_map.get(self.region, "NA1")
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     def get_match_history(self, puuid: str, count: int = 5) -> List[str]:
