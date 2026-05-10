@@ -68,6 +68,19 @@ class LLMService:
 
         # Parse JSON response
         content = response.content[0].text
+
+        # Strip markdown code blocks if present (Claude sometimes adds ```json...```)
+        if content.startswith("```"):
+            # Remove opening ```json and closing ```
+            content = content.strip()
+            if content.startswith("```json"):
+                content = content[7:]  # Remove ```json
+            elif content.startswith("```"):
+                content = content[3:]  # Remove ```
+            if content.endswith("```"):
+                content = content[:-3]  # Remove closing ```
+            content = content.strip()
+
         analysis_data = json.loads(content)
 
         return TiltAnalysis(**analysis_data)

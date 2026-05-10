@@ -52,7 +52,7 @@ async def analyze_tilt(request: AnalyzeRequest):
         analysis = llm_service.analyze_tilt(games, aggregate_stats)
 
         return AnalyzeResponse(
-            summoner_name=summoner["name"],
+            summoner_name=f"{summoner['gameName']}#{summoner['tagLine']}",
             region=request.region,
             games=games,
             analysis=analysis,
